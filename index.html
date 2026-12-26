@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-lock="check">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -436,6 +436,20 @@ select.rr-name, select.reorg-add-name { cursor: pointer; text-overflow: ellipsis
 .toast { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translate(-50%, 12px); max-width: min(520px, calc(100% - 32px)); background: var(--text); color: var(--bg); padding: 11px 16px; border-radius: 12px; font-size: 13.5px; line-height: 1.45; box-shadow: var(--shadow-lg); opacity: 0; pointer-events: none; transition: opacity 0.25s, transform 0.25s var(--ease); z-index: 300; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+/* ============ PANTALLA DE ENTRADA ============ */
+.gate { display: none; }
+html[data-lock] .app, html[data-lock] .fab, html[data-lock] .overlay, html[data-lock] .toast { display: none; }
+html[data-lock="on"] .gate { display: grid; place-items: center; position: fixed; inset: 0; z-index: 2; padding: 20px; overflow-y: auto; }
+.gate-card { width: 100%; max-width: 400px; margin: 0; padding: 28px; box-shadow: var(--shadow-lg); }
+.gate-title { font-family: var(--serif); font-size: 24px; font-weight: 600; line-height: 1.2; margin: 16px 0 6px; }
+[data-theme="nieve"] .gate-title { font-family: 'Anton', Impact, sans-serif; font-weight: 400; text-transform: uppercase; letter-spacing: 0.4px; }
+.gate-sub { font-size: 14.5px; color: var(--text2); margin-bottom: 20px; }
+.gate .mbtn { width: 100%; }
+.gate form { display: none; }
+.gate.ask form { display: block; }
+.gate.ask #gate-pick { display: none; }
+.gate form .mbtn { margin-top: 10px; }
+
 /* ============ MODO NIEVE NEGRA ============ */
 :root[data-theme="nieve"] {
   --bg: #d5dce6; --surface: #ffffff; --surface2: #edf1f6; --surface3: #dfe5ed;
@@ -484,6 +498,21 @@ select.rr-name, select.reorg-add-name { cursor: pointer; text-overflow: ellipsis
 <body>
 <canvas id="nv-back" aria-hidden="true"></canvas>
 <canvas id="nv-ground" aria-hidden="true"></canvas>
+<div class="gate" id="gate"><section class="card gate-card">
+  <div class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+  <h1 class="gate-title" id="gate-title">Para usar el fichaje, pon tu JSON</h1>
+  <p class="gate-sub" id="gate-sub">Se lee en este navegador y no se sube a ningún sitio.</p>
+  <input type="file" id="gate-file" accept=".json" hidden onchange="gateFile(event)" />
+  <button class="mbtn primary" id="gate-pick" onclick="document.getElementById('gate-file').click()">Elegir archivo .json</button>
+  <form onsubmit="gateKey(event)">
+    <label class="field-label" for="gate-key">Clave</label>
+    <input class="input" type="password" id="gate-key" autocomplete="off" spellcheck="false" />
+    <button class="mbtn primary" type="submit">Entrar</button>
+    <button class="mbtn ghost" type="button" onclick="gateBack()">Elegir otro archivo</button>
+  </form>
+  <div class="warn-text" id="gate-warn" role="alert"></div>
+</section></div>
+
 <div class="app">
 
   <header class="topbar">
@@ -1143,7 +1172,7 @@ setInterval(()=>{
   tickClock(now);
   updateUI();
 },1000);
-setInterval(checkForgot,60000);
+setInterval(()=>{ if(!document.documentElement.dataset.lock) checkForgot(); },60000);
 
 function tickClock(now){
   const ck=document.getElementById('clock'), txt=fmtClock(now);
@@ -2434,6 +2463,7 @@ function importJSON(e){
       const imp=JSON.parse(ev.target.result);
       if(!imp || !Array.isArray(imp.sessions)) throw new Error('el archivo no es un backup de Fichaje');
       if(!confirm('¿Seguro? Esto reemplazará todos los datos actuales.')) return;
+      imp.clave=D.clave;   // conserva tu clave al restaurar
       D=normalize(imp);
       save(); refreshAll();
       alert('Datos importados correctamente.');
@@ -2584,12 +2614,64 @@ try{ _savedTheme=localStorage.getItem(THEME_KEY)||'light'; }catch(_){}
 applyTheme(_savedTheme);
 window.addEventListener('storage', e=>{ if(e.key===THEME_KEY){ applyTheme(e.newValue||'light'); refreshAll(); } });
 
+// ================== PANTALLA DE ENTRADA ==================
+// Aquí solo está la huella de la clave, no la clave. La clave viaja dentro del JSON exportado.
+const KEY_HASH='2a23086c68c6f4b0751505adf32aed94dba7fabd2981322ce101d6308444aeb5';
+let _gateData=null;
+async function keyOk(k){
+  if(typeof k!=='string' || !k) return false;
+  const txt='fichaje:'+k.toUpperCase().replace(/[^A-Z0-9]/g,'');
+  const buf=await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt));
+  return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('')===KEY_HASH;
+}
+function gateWarn(m){ const w=document.getElementById('gate-warn'); w.textContent=m; w.style.display=m?'block':'none'; }
+function gateAsk(data, sub){
+  _gateData=data;
+  document.getElementById('gate').classList.add('ask');
+  document.getElementById('gate-title').textContent='Escribe tu clave';
+  document.getElementById('gate-sub').textContent=sub;
+  gateWarn(''); document.getElementById('gate-key').focus();
+}
+function gateBack(){
+  _gateData=null;
+  document.getElementById('gate').classList.remove('ask');
+  document.getElementById('gate-title').textContent='Para usar el fichaje, pon tu JSON';
+  document.getElementById('gate-sub').textContent='Se lee en este navegador y no se sube a ningún sitio.';
+  gateWarn('');
+}
+function unlock(data){
+  if(data){ D=normalize(data); save(); }
+  _gateData=null; document.getElementById('gate-key').value='';
+  delete document.documentElement.dataset.lock;
+  rolloverMidnight(); refreshAll(); checkForgot();
+}
+async function gateFile(e){
+  const file=e.target.files[0]; e.target.value=''; if(!file) return;
+  gateWarn('');
+  let imp=null;
+  try{ imp=JSON.parse(await file.text()); }catch(_){}
+  if(!imp || !Array.isArray(imp.sessions)) return gateWarn('Ese archivo no es un backup de Fichaje.');
+  if(await keyOk(imp.clave)) return unlock(imp);
+  if(imp.clave) return gateWarn('Este JSON no abre el fichaje.');
+  gateAsk(imp,'Este JSON es de antes de tener clave. Solo te la pedirá esta vez.');
+}
+async function gateKey(e){
+  e.preventDefault();
+  const k=document.getElementById('gate-key').value;
+  if(!_gateData || !(await keyOk(k))) return gateWarn('La clave no es correcta.');
+  _gateData.clave=k.trim().toUpperCase();
+  unlock(_gateData);
+}
+(async()=>{
+  if(await keyOk(D.clave)) return unlock(null);
+  document.documentElement.dataset.lock='on';
+  if(D.sessions.length || D.tasks.length) gateAsk(D,'Tus datos ya están en este navegador. Solo te la pedirá esta vez.');
+})();
+
 // ================== INICIO ==================
-rolloverMidnight();
 tickClock(new Date());
 updateUI();
 renderTasks();
-checkForgot();
 document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible'){ rolloverMidnight(); refreshAll(); } });
 
 </script>
